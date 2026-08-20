@@ -1,0 +1,193 @@
+// Prisma Database Schema for Library Management System (LMS)
+// Generator & Datasource Definition
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User & Role Management
+enum Role {
+  LIBRARIAN
+  PATRON
+}
+
+enum PatronStatus {
+  ACTIVE
+  SUSPENDED
+  EXPIRED
+}
+
+model User {
+  id            String       @id @default(uuid())
+  email         String       @unique
+  name          String
+  role          Role         @default(PATRON)
+  memberCode    String       @unique // e.g. LIB-2026-8842
+  status        PatronStatus @default(ACTIVE)
+  maxLoanLimit  Int          @default(5)
+  readingGoal   Int          @default(12) // Annual target books
+  avatarUrl     String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  // Relationships
+  loans         Loan[]
+  reservations  Reservation[]
+  fines         Fine[]
+
+  @@map("users")
+}
+
+// Book Catalog & Meta Information
+model Category {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  books       Book[]
+
+  @@map("categories")
+}
+
+model Book {
+  id              String       @id @default(uuid())
+  isbn            String       @unique
+  title           String
+  author          String
+  description     String?      @db.Text
+  coverImage      String?
+  publisher       String?
+  publishYear     Int?
+  pageCount       Int?
+  language        String       @default("English")
+  totalCopies     Int          @default(1)
+  availableCopies Int          @default(1)
+  shelfLocation   String       @default("General Shelf") // e.g., Shelf 4B, Aisle 2
+  categoryId      String
+  category        Category     @relation(fields: [categoryId], references: [id])
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  // Relationships
+  copies          BookCopy[]
+  reservations    Reservation[]
+
+  @@map("books")
+}
+
+// Physical Copy Level Tracking
+enum CopyStatus {
+  AVAILABLE
+  BORROWED
+  RESERVED
+  MAINTENANCE
+  LOST
+}
+
+enum CopyCondition {
+  NEW
+  GOOD
+  WORN
+  DAMAGED
+}
+
+model BookCopy {
+  id            String        @id @default(uuid())
+  barcode       String        @unique // Physical barcode on book spine
+  bookId        String
+  book          Book          @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  status        CopyStatus    @default(AVAILABLE)
+  condition     CopyCondition @default(GOOD)
+  shelfLocation String?       // Specific copy override location
+  acquiredDate  DateTime      @default(now())
+  createdAt     DateTime      @default(now())
+
+  // Relationships
+  loans         Loan[]
+
+  @@map("book_copies")
+}
+
+// Circulation: Loans & Borrowing Engine
+enum LoanStatus {
+  ACTIVE
+  RETURNED
+  OVERDUE
+  LOST
+}
+
+model Loan {
+  id            String     @id @default(uuid())
+  userId        String
+  user          User       @relation(fields: [userId], references: [id])
+  copyId        String
+  copy          BookCopy   @relation(fields: [copyId], references: [id])
+  issuedAt      DateTime   @default(now())
+  dueDate       DateTime
+  returnedAt    DateTime?
+  renewCount    Int        @default(0)
+  maxRenews     Int        @default(2)
+  status        LoanStatus @default(ACTIVE)
+  notes         String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Relationships
+  fine          Fine?
+
+  @@map("loans")
+}
+
+// Reservation / Queue Hold Management
+enum ReservationStatus {
+  WAITING     // In queue waiting for copy to be returned
+  READY       // Copy reserved at desk for pickup
+  FULFILLED   // Patron checked out copy
+  CANCELLED   // Hold cancelled or expired
+  EXPIRED
+}
+
+model Reservation {
+  id            String            @id @default(uuid())
+  userId        String
+  user          User              @relation(fields: [userId], references: [id])
+  bookId        String
+  book          Book              @relation(fields: [bookId], references: [id])
+  queuePosition Int               // 1-based queue order
+  status        ReservationStatus @default(WAITING)
+  reservedAt    DateTime          @default(now())
+  expiresAt     DateTime?         // Pickup window deadline after copy becomes ready
+  fulfilledAt   DateTime?
+  createdAt     DateTime          @default(now())
+
+  @@map("reservations")
+}
+
+// Overdue Fines & Payments
+enum FineStatus {
+  UNPAID
+  PAID
+  WAIVED
+}
+
+model Fine {
+  id            String     @id @default(uuid())
+  loanId        String     @unique
+  loan          Loan       @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User       @relation(fields: [userId], references: [id])
+  amount        Float      // Current fine amount ($)
+  overdueDays   Int        // Calculated overdue days minus grace period
+  status        FineStatus @default(UNPAID)
+  paidAt        DateTime?
+  waivedBy      String?    // Librarian user ID who waived fine
+  notes         String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@map("fines")
+}
